@@ -199,3 +199,16 @@ func TestOwnPagesHaveSecurityHeaders(t *testing.T) {
 		}
 	}
 }
+
+// Otherwise a browser reopens the album page from its cache after access ends.
+func TestAlbumPageIsNotCached(t *testing.T) {
+	e := newEnv(t)
+	for _, target := range []string{"/?t=" + tokenA, "/" + tokenA} {
+		if got := e.do("GET", target, e.ann).Header.Values("Cache-Control"); len(got) != 1 || got[0] != "no-store" {
+			t.Errorf("%s: Cache-Control = %q", target, got)
+		}
+	}
+	if got := e.do("GET", "/_next/static/a.js", "").Header.Get("Cache-Control"); got != "public" {
+		t.Errorf("asset caching changed: %q", got)
+	}
+}

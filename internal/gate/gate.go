@@ -177,6 +177,13 @@ func (g *Gate) proxy(target *url.URL, prefix string) http.Handler {
 			}
 			dropCookie(h, g.cookieName)
 		},
+		ModifyResponse: func(res *http.Response) error {
+			// Ente's page must not reopen from the browser cache once access ends.
+			if prefix == "" && isAlbumPage(res.Request.URL) {
+				res.Header.Set("Cache-Control", "no-store")
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("upstream %s: %v", target.Host, err)

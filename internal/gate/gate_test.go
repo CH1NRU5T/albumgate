@@ -49,6 +49,7 @@ func newEnv(t *testing.T, change ...func(*Config)) *env {
 			case "/range":
 				http.ServeContent(w, r, "", time.Time{}, strings.NewReader("0123456789"))
 			default:
+				w.Header().Set("Cache-Control", "public")
 				w.Header().Set("X-Upstream", name)
 				io.WriteString(w, name)
 			}
