@@ -23,6 +23,8 @@ An app password gives access to the whole mailbox, so a separate Google account 
 
 Any other mail provider works the same way with its own host, user and password. Port 587 is the default; set `ALBUMGATE_SMTP_PORT=465` if your provider needs it.
 
+People you list by address get a 6-digit code. People allowed only through a `*@example.com` rule get 12 digits, because anyone can make up addresses at a domain. Such a rule also lets strangers use up your mail account's daily limit, so list people by address where you can.
+
 Codes go only to addresses that are allowed on some album or are administrators. The page says the same thing for every address, so check the spelling if someone gets no code.
 
 ## Passkeys

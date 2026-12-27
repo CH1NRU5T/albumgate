@@ -4,6 +4,10 @@ services:
   albumgate:
     image: ghcr.io/ch1nru5t/albumgate:0.1
     restart: unless-stopped
+    mem_limit: 128m # keeps an attack on albumgate from starving Ente
+    logging: # Docker keeps logs forever by default
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
     env_file: .env
     ports:
       - 127.0.0.1:8000:8000 # Funnel sends visitors here

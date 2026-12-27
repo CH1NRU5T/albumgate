@@ -2,13 +2,13 @@
 
 Access control for self-hosted Ente share links: you choose which email addresses may open each public album link.
 
-**Status: not released yet.** A security review comes first, so the image named below cannot be downloaded yet.
+**Status: v0.1.0, the first release.** It has been tested against real Ente in Docker, but not yet by many people on their own servers.
 
 albumgate is not affiliated with Ente.
 
 ## What it does
 
-You share an album in Ente as usual, then tell albumgate who may open the link. A visitor enters their email address, gets a 6-digit code, and sees the album. Next time, a saved passkey (fingerprint, face or screen lock) is enough. Anyone else is refused before any album data is sent.
+You share an album in Ente as usual, then tell albumgate who may open the link. A visitor enters their email address, gets a code by email, and sees the album. Next time, a saved passkey (fingerprint, face or screen lock) is enough. Anyone else is refused before any album data is sent.
 
 - Works with an unmodified Ente server.
 - Removing someone takes effect on their next request.
