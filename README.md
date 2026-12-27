@@ -2,40 +2,59 @@
 
 Access control for self-hosted Ente share links: you choose which email addresses may open each public album link.
 
-**Status: in development, not ready for real use.** Working today: the gate, sign-in, the admin page, the access log and the command line. Next: a published image and setup guides. See [docs/PLAN.md](docs/PLAN.md).
+**Status: not released yet.** A security review comes first, so the image named below cannot be downloaded yet.
 
 albumgate is not affiliated with Ente.
 
-## Signing in
+## What it does
 
-A visitor types their email address and gets a 6-digit code. They can then save a passkey, so that next time a fingerprint, face or screen lock is enough. This needs only a mail account that can send the codes.
+You share an album in Ente as usual, then tell albumgate who may open the link. A visitor enters their email address, gets a 6-digit code, and sees the album. Next time, a saved passkey (fingerprint, face or screen lock) is enough. Anyone else is refused before any album data is sent.
 
-Signing in through Google or another identity provider is optional.
+- Works with an unmodified Ente server.
+- Removing someone takes effect on their next request.
+- The album key, the part of the link after `#`, stays in the visitor's browser.
+- Runs as one small container on amd64 and arm64, using about 12 MB of memory in our tests.
 
-## Settings
+It cannot stop an approved person from saving or passing on photos. [SECURITY.md](SECURITY.md) lists what it does and does not protect.
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `ALBUMGATE_PUBLIC_URL` | required | The address visitors use, such as `https://photos.example.com` |
-| `ALBUMGATE_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | port `587` | Mail server and sender address for sign-in codes |
-| `ALBUMGATE_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET` | none | Identity provider, such as `https://accounts.google.com` |
-| `ALBUMGATE_OIDC_NAME` | from the issuer | Text on the "Continue with" button |
-| `ALBUMGATE_OIDC_TRUST_EMAIL` | `no` | `yes` accepts emails from a provider that does not say whether they are verified. Only use it for a provider where you control the accounts |
-| `ALBUMGATE_ADMIN_EMAILS` | none | Who may use the admin page at `<public URL>/_gate/admin`, separated by commas. Without it, there is no admin page |
-| `ALBUMGATE_LOG_DAYS` | `90` | How long the access log is kept. `0` turns it off |
-| `ALBUMGATE_UNREGISTERED_LINKS` | `deny` | `allow` leaves links you have not added open to anyone |
-| `ALBUMGATE_ACCOUNT_API` | `allow` | `deny` serves only share links under `/api`, not Ente logins and sync |
-| `ALBUMGATE_TRUSTED_PROXIES` | none | Addresses of the proxy or tunnel in front, such as `172.16.0.0/12`. Without it, all visitors share one rate limit |
-| `ALBUMGATE_SESSION_DAYS` | `30` | How long a sign-in lasts |
-| `ALBUMGATE_WEB_URL`, `ALBUMGATE_MUSEUM_URL` | `http://web:3002`, `http://museum:8080` | Ente's containers |
+## How it works
 
-Set up mail, an identity provider, or both. Secrets can come from a file instead: `ALBUMGATE_SMTP_PASSWORD_FILE`, `ALBUMGATE_OIDC_CLIENT_SECRET_FILE`. At the provider, register the redirect address `<public URL>/_gate/oidc/callback`.
+```
+browser ── https://photos.example.com ──> albumgate ──┬─ /          > Ente's albums app
+   │                                                  ├─ /api/...   > Ente's server (museum)
+   │                                                  └─ /_gate/... > sign-in and admin pages
+   └──── short-lived photo addresses ───> photo storage
+```
 
-Ente's web container needs `ENTE_API_ORIGIN=<public URL>/api`. Museum must not be publicly reachable any other way, or the gate can be bypassed.
+Every request for album data is checked against your list. **Museum must not be publicly reachable any other way**, or visitors could go around albumgate.
 
-## Managing links
+## Install
 
-Use the admin page, or the command line:
+You need a working Ente install with Docker Compose 2.30 or newer, album links that already work from outside your home, and a mail account that can send codes.
+
+1. In the folder with Ente's `compose.yaml`, save [compose.override.yaml](examples/compose.override.yaml), and save [env.example](examples/env.example) as `.env`. If you already have either file, merge them by hand.
+2. Fill in `.env`. For Gmail, follow [Sign-in codes with Gmail](docs/guides/sign-in.md).
+3. Start it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+4. Send your public address to albumgate, on port 8000 of this machine: [Tailscale Funnel](docs/guides/tailscale-funnel.md), [Cloudflare Tunnel](docs/guides/cloudflare-tunnel.md), or [Caddy or Traefik](docs/guides/reverse-proxy.md). Remove the old public address of museum.
+5. Check that nobody can go around it:
+
+   ```sh
+   docker compose exec albumgate /albumgate selftest --probe museum.example.com
+   ```
+
+   Give your old museum address after `--probe`, and repeat `--probe` with your home's public IP address. The check looks names up through public DNS servers (1.1.1.1 and 8.8.8.8).
+6. Open `<your public address>/_gate/admin`, sign in, and paste each album link you want to share.
+
+Links you have not added are refused. Existing links keep working once added, as long as your public address stays the same.
+
+**Phone apps:** museum's old address stops working from other machines. In the apps, use `<your public address>/api` as the server. This is untested with the phone apps; the Photos web app works this way. The [Tailscale guide](docs/guides/tailscale-funnel.md) keeps the phone apps on a private address instead.
+
+## Command line
 
 ```sh
 docker compose exec albumgate /albumgate link add --label "Goa trip" --allow ann@example.com
@@ -43,9 +62,16 @@ docker compose exec albumgate /albumgate link list
 docker compose exec albumgate /albumgate link deny 1 ann@example.com
 ```
 
-`link add` asks for the share link. The part after `#` is the album key; albumgate ignores it and never stores it.
+`link add` asks for the share link, which keeps the album key out of your shell history.
 
-## Tests
+## More
+
+- [Settings](docs/settings.md)
+- [Sign-in with Gmail codes, Google or another provider](docs/guides/sign-in.md)
+- [Upgrades, backups and problems](docs/guides/maintenance.md)
+- [Design and research notes](docs/PLAN.md)
+
+## Development
 
 ```sh
 go test ./...        # unit tests

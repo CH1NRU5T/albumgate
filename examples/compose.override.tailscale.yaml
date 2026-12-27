@@ -1,0 +1,29 @@
+# For Tailscale Funnel with the phone apps on the private Tailscale address.
+# Save it as compose.override.yaml next to Ente's compose.yaml.
+services:
+  albumgate:
+    image: ghcr.io/ch1nru5t/albumgate:0.1
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - 127.0.0.1:8000:8000 # Funnel sends visitors here
+    volumes:
+      - albumgate-data:/data
+
+  # The albums app, for visitors. Only albumgate talks to it.
+  web:
+    ports: !reset []
+    environment:
+      ENTE_API_ORIGIN: ${ALBUMGATE_PUBLIC_URL:?set it in .env}/api
+
+  # The Photos app, for you. It talks to museum privately.
+  photos:
+    image: ghcr.io/ente/web
+    restart: unless-stopped
+    ports:
+      - 3000:3000
+    environment:
+      ENTE_API_ORIGIN: ${ENTE_PRIVATE_API:?set it in .env}
+
+volumes:
+  albumgate-data:

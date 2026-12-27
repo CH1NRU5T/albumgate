@@ -1,0 +1,23 @@
+# Put this file next to Ente's compose.yaml. Docker Compose merges the two, so
+# Ente's own file stays as it is. Settings come from .env in the same folder.
+services:
+  albumgate:
+    image: ghcr.io/ch1nru5t/albumgate:0.1
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - 127.0.0.1:8000:8000 # for the tunnel or proxy on this machine
+    volumes:
+      - albumgate-data:/data
+
+  museum:
+    # Closes museum to other machines, so that nobody can go around albumgate.
+    ports: !override
+      - 127.0.0.1:8080:8080
+
+  web:
+    environment:
+      ENTE_API_ORIGIN: ${ALBUMGATE_PUBLIC_URL:?set it in .env}/api
+
+volumes:
+  albumgate-data:
