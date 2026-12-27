@@ -42,7 +42,24 @@ CREATE TABLE IF NOT EXISTS sessions (
 	email TEXT NOT NULL,
 	created_at INTEGER NOT NULL,
 	expires_at INTEGER NOT NULL
-);`
+);
+CREATE TABLE IF NOT EXISTS passkeys (
+	id BLOB PRIMARY KEY,
+	email TEXT NOT NULL,
+	handle BLOB NOT NULL, -- random, the same for all passkeys of an email
+	data BLOB NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS passkeys_email ON passkeys (email);
+CREATE INDEX IF NOT EXISTS passkeys_handle ON passkeys (handle);
+CREATE TABLE IF NOT EXISTS access_log (
+	at INTEGER NOT NULL,
+	link_id INTEGER, -- null for a sign-in or an unknown link
+	email TEXT NOT NULL,
+	action TEXT NOT NULL,
+	ip TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS access_log_at ON access_log (at);`
 
 type Store struct{ db *sql.DB }
 
@@ -117,12 +134,8 @@ func (s *Store) AddLink(token, label string, expires time.Time, allow []string) 
 		return 0, err
 	}
 	defer tx.Rollback()
-	var exp int64
-	if !expires.IsZero() {
-		exp = expires.Unix()
-	}
 	res, err := tx.Exec(`INSERT INTO links (token_hash, label, expires_at, created_at) VALUES (?, ?, ?, ?)`,
-		hash(token), label, exp, time.Now().Unix())
+		hash(token), label, unix(expires), time.Now().Unix())
 	if e := (*sqlite.Error)(nil); errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 		return 0, ErrDuplicate
 	}
@@ -174,6 +187,18 @@ func (s *Store) Deny(id int64, rule string) error {
 
 func (s *Store) SetEnabled(id int64, enabled bool) error {
 	return changed(s.db.Exec(`UPDATE links SET enabled = ? WHERE id = ?`, enabled, id))
+}
+
+// SetExpiry changes when a link closes; the zero time means never.
+func (s *Store) SetExpiry(id int64, expires time.Time) error {
+	return changed(s.db.Exec(`UPDATE links SET expires_at = ? WHERE id = ?`, unix(expires), id))
+}
+
+func unix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
 }
 
 func (s *Store) Links() ([]Link, error) {
@@ -248,15 +273,106 @@ func (s *Store) CreateSession(email string, ttl time.Duration) (string, error) {
 
 // SessionEmail returns the email of a live session, or "".
 func (s *Store) SessionEmail(id string) (string, error) {
-	var email string
-	err := s.db.QueryRow(`SELECT email FROM sessions WHERE id_hash = ? AND expires_at > ?`, hash(id), time.Now().Unix()).Scan(&email)
+	return s.one(`SELECT email FROM sessions WHERE id_hash = ? AND expires_at > ?`, hash(id), time.Now().Unix())
+}
+
+// RecentSession is SessionEmail for sessions no older than maxAge.
+func (s *Store) RecentSession(id string, maxAge time.Duration) (string, error) {
+	now := time.Now()
+	return s.one(`SELECT email FROM sessions WHERE id_hash = ? AND expires_at > ? AND created_at >= ?`,
+		hash(id), now.Unix(), now.Add(-maxAge).Unix())
+}
+
+// one returns a single text value, or "" when there is no row.
+func (s *Store) one(query string, args ...any) (v string, err error) {
+	err = s.db.QueryRow(query, args...).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return email, err
+	return v, err
 }
 
 func (s *Store) DeleteSession(id string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE id_hash = ?`, hash(id))
 	return err
+}
+
+// Passkeys returns the passkeys of an email and the handle to register more under.
+func (s *Store) Passkeys(email string) (handle []byte, data [][]byte, err error) {
+	rows, err := s.db.Query(`SELECT handle, data FROM passkeys WHERE email = ? ORDER BY created_at`, email)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d []byte
+		if err := rows.Scan(&handle, &d); err != nil {
+			return nil, nil, err
+		}
+		data = append(data, d)
+	}
+	if handle == nil {
+		handle = make([]byte, 32)
+		rand.Read(handle)
+	}
+	return handle, data, rows.Err()
+}
+
+func (s *Store) AddPasskey(email string, handle, id, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO passkeys VALUES (?, ?, ?, ?, ?)`, id, email, handle, data, time.Now().Unix())
+	return err
+}
+
+func (s *Store) UpdatePasskey(id, data []byte) error {
+	return changed(s.db.Exec(`UPDATE passkeys SET data = ? WHERE id = ?`, data, id))
+}
+
+// PasskeyOwner returns the email behind a handle, or "".
+func (s *Store) PasskeyOwner(handle []byte) (string, error) {
+	return s.one(`SELECT email FROM passkeys WHERE handle = ? LIMIT 1`, handle)
+}
+
+func (s *Store) DeletePasskeys(email string) error {
+	_, err := s.db.Exec(`DELETE FROM passkeys WHERE email = ?`, email)
+	return err
+}
+
+type LogEntry struct {
+	At                      time.Time
+	Link, Email, Action, IP string // Link is the label, "" when there is none
+}
+
+// Log records an event and drops entries older than keep. A repeat within five
+// minutes is skipped, so that reloading a page does not fill the log.
+func (s *Store) Log(token, email, action, ip string, keep time.Duration) error {
+	now := time.Now()
+	if _, err := s.db.Exec(`DELETE FROM access_log WHERE at <= ?`, now.Add(-keep).Unix()); err != nil || keep <= 0 {
+		return err
+	}
+	_, err := s.db.Exec(`WITH new(at, link_id, email, action, ip) AS (SELECT ?, (SELECT id FROM links WHERE token_hash = ?), ?, ?, ?)
+		INSERT INTO access_log SELECT * FROM new WHERE NOT EXISTS (SELECT 1 FROM access_log l
+			WHERE l.at > new.at - 300 AND l.link_id IS new.link_id AND l.email = new.email AND l.action = new.action AND l.ip = new.ip)`,
+		now.Unix(), hash(token), email, action, ip)
+	return err
+}
+
+// LogEntries returns the newest entries first.
+func (s *Store) LogEntries(limit int) ([]LogEntry, error) {
+	rows, err := s.db.Query(`SELECT at, coalesce(label, ''), email, action, ip FROM access_log
+		LEFT JOIN links ON id = link_id ORDER BY at DESC, access_log.rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []LogEntry
+	for rows.Next() {
+		var e LogEntry
+		var at int64
+		if err := rows.Scan(&at, &e.Link, &e.Email, &e.Action, &e.IP); err != nil {
+			return nil, err
+		}
+		e.At = time.Unix(at, 0).UTC()
+		all = append(all, e)
+	}
+	return all, rows.Err()
 }
