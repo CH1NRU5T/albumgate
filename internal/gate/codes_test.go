@@ -24,7 +24,7 @@ var home = netip.MustParseAddr("203.0.113.9")
 
 func (e *codesEnv) ask(t *testing.T, email string, ip netip.Addr) string {
 	t.Helper()
-	id, code, ok := e.request(email, ip, true)
+	id, code, ok := e.request(email, ip, listedEmail)
 	if !ok {
 		t.Fatal("refused")
 	}
@@ -91,7 +91,7 @@ func TestCodeBelongsToItsRequest(t *testing.T) {
 
 func TestUnknownEmailNeverVerifies(t *testing.T) {
 	e := newCodesEnv()
-	id, code, ok := e.request("who@x.com", home, false)
+	id, code, ok := e.request("who@x.com", home, unknownEmail)
 	if !ok || id == "" || code != "" {
 		t.Fatalf("%q %q %v", id, code, ok)
 	}
@@ -106,7 +106,7 @@ func TestRequestLimits(t *testing.T) {
 	for i := range 5 {
 		e.ask(t, "ann@x.com", ip(i))
 	}
-	if _, _, ok := e.request("ann@x.com", ip(9), true); ok {
+	if _, _, ok := e.request("ann@x.com", ip(9), listedEmail); ok {
 		t.Fatal("no limit per email")
 	}
 	e.now = e.now.Add(time.Hour + time.Second)
@@ -115,14 +115,14 @@ func TestRequestLimits(t *testing.T) {
 	for i := range 20 {
 		e.ask(t, fmt.Sprintf("p%d@x.com", i), home)
 	}
-	if _, _, ok := e.request("z@x.com", home, true); ok {
+	if _, _, ok := e.request("z@x.com", home, listedEmail); ok {
 		t.Fatal("no limit per address")
 	}
 	// One IPv6 customer has a whole /64.
 	for i := range 20 {
 		e.ask(t, fmt.Sprintf("q%d@x.com", i), netip.MustParseAddr(fmt.Sprintf("2001:db8::%d", i+1)))
 	}
-	if _, _, ok := e.request("y@x.com", netip.MustParseAddr("2001:db8::ffff"), true); ok {
+	if _, _, ok := e.request("y@x.com", netip.MustParseAddr("2001:db8::ffff"), listedEmail); ok {
 		t.Fatal("IPv6 limit is per address")
 	}
 }
@@ -134,7 +134,7 @@ func TestGuessingIsLockedOut(t *testing.T) {
 	for i := range 50 {
 		e.now = e.now.Add(20 * time.Minute)
 		addr := netip.MustParseAddr(fmt.Sprintf("198.51.100.%d", i))
-		id, code, ok := e.request("ann@x.com", addr, true)
+		id, code, ok := e.request("ann@x.com", addr, listedEmail)
 		if !ok {
 			continue
 		}
@@ -163,10 +163,10 @@ func TestMemoryIsBounded(t *testing.T) {
 	e := newCodesEnv()
 	for i := range 3000 {
 		e.now = e.now.Add(time.Second)
-		e.request(fmt.Sprintf("p%d@x.com", i), netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), true)
+		e.request(fmt.Sprintf("p%d@x.com", i), netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}), listedEmail)
 	}
 	e.now = e.now.Add(25 * time.Hour)
-	e.request("ann@x.com", home, true)
+	e.request("ann@x.com", home, listedEmail)
 	if n := len(e.pending) + len(e.byEmail.seen) + len(e.byIP.seen) + len(e.failures.seen); n > 10 {
 		t.Fatalf("%d entries kept", n)
 	}

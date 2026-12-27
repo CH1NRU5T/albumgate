@@ -99,7 +99,7 @@ Before forwarding, albumgate removes its own cookie and any client-supplied forw
 ### Sign-in
 
 - The page keeps the full link in `sessionStorage` and restores it afterwards. The server never receives a return address, so there is no open redirect to protect.
-- **Email code:** 6 digits, 10 minutes, single use, 5 attempts, limits per email and per IP. Codes stay in memory only. A code is sent only to an address that is allowed somewhere, but the page always says the same thing.
+- **Email code:** 6 digits (12 for people allowed only through a `*@domain` rule, because anyone can invent addresses there and collect guesses), 10 minutes, single use, 5 attempts, limits per email and per IP. Codes stay in memory only. A code is sent only to an address that is allowed somewhere, but the page always says the same thing.
 - **Passkeys** (added in milestone 4): offered after a code, so that later visits need no email. A passkey cannot prove an email address, so the first visit still needs a code or a provider. Adding one, and using the admin page, needs a sign-in from the last 24 hours.
 - **OIDC** (optional): authorization code with PKCE, `state` and `nonce`, held in a short-lived `HttpOnly` cookie. `email_verified` must be true. Microsoft Entra often omits that claim, so it needs an explicit per-provider `trust_email` setting.
 - **Session:** random 256-bit ID in a `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), stored only as a hash. No signing key is needed.

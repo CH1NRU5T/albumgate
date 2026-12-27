@@ -43,9 +43,9 @@
 <button>Email me a code</button>
 </form>
 <form id="code-form" hidden>
-<p>If <strong id="sent-to"></strong> has access, a 6-digit code is on its way. It works for 10 minutes.</p>
+<p>If <strong id="sent-to"></strong> has access, a code is on its way. It works for 10 minutes.</p>
 <label for="code">Code</label>
-<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{6}\s*" title="6 digits" required>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,20}" title="The digits from the email" required>
 <button>Sign in</button>
 <button type="button" id="restart" class="link">Use a different email</button>
 </form>

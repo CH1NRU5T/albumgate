@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -77,7 +78,7 @@ func serve(getenv func(string) string) error {
 	}
 	defer s.Close()
 	// No read or write timeout: they would cut long uploads and downloads.
-	srv := &http.Server{Addr: c.listen, Handler: gate.New(c.gate, s), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &http.Server{Addr: c.listen, Handler: gate.New(c.gate, s), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, IdleTimeout: 2 * time.Minute}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -90,11 +91,40 @@ func serve(getenv func(string) string) error {
 		close(stopped)
 	}()
 	log.Printf("albumgate for %s listening on %s", c.gate.PublicURL, c.listen)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	l, err := net.Listen("tcp", c.listen)
+	if err != nil {
+		return err
+	}
+	if err := srv.Serve(&limitListener{Listener: l, slots: make(chan struct{}, maxConns)}); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-stopped
 	return nil
+}
+
+// Each connection takes about 50 KB, and the install files allow 128 MB in all.
+const maxConns = 1200
+
+// limitListener makes connections beyond its slots wait.
+type limitListener struct {
+	net.Listener
+	slots chan struct{}
+}
+
+type limitConn struct {
+	net.Conn
+	free func()
+}
+
+func (c limitConn) Close() error { defer c.free(); return c.Conn.Close() }
+
+func (l *limitListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.slots <- struct{}{}
+	return limitConn{c, sync.OnceFunc(func() { <-l.slots })}, nil
 }
 
 func healthcheck(getenv func(string) string) error {

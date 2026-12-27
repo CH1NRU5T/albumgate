@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -146,7 +147,10 @@ func TestKnownEmail(t *testing.T) {
 	off := add(t, s, "TOKENBBBBB", time.Time{}, "off@x.com")
 	must(t, s.SetEnabled(off, false))
 	for email, want := range map[string]bool{"ann@x.com": true, "z@f.example": true, "who@x.com": false, "off@x.com": false} {
-		got, err := s.KnownEmail(email)
+		got, listed, err := s.KnownEmail(email)
+		if listed && (!got || strings.HasSuffix(email, "@f.example")) {
+			t.Errorf("%s counts as listed by address", email)
+		}
 		must(t, err)
 		if got != want {
 			t.Errorf("%s known = %v", email, got)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -86,6 +87,8 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(4) // each one takes memory, and a flood would open hundreds
+	db.SetMaxIdleConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open database: %w", err)
@@ -100,8 +103,12 @@ func hash(secret string) []byte {
 	return h[:]
 }
 
-// NormalizeEmail returns the lower-case form of a plain address.
+// NormalizeEmail returns the lower-case form of a plain address. Only ASCII is
+// accepted: other letters can look like, or turn into, someone else's address.
 func NormalizeEmail(s string) (string, error) {
+	if strings.ContainsFunc(s, func(c rune) bool { return c > unicode.MaxASCII }) {
+		return "", errors.New("not an email address")
+	}
 	s = strings.ToLower(strings.TrimSpace(s))
 	a, err := mail.ParseAddress(s)
 	if err != nil || a.Address != s || len(s) > 254 {
@@ -252,13 +259,18 @@ func (s *Store) Allowed(token, email string) (bool, error) {
 	return s.exists(activeRule+` AND token_hash = ?`, time.Now().Unix(), email, domainRule(email), hash(token))
 }
 
-// KnownEmail reports whether the email may open any link right now.
-func (s *Store) KnownEmail(email string) (bool, error) {
-	email, err := NormalizeEmail(email)
-	if err != nil {
-		return false, nil
+// KnownEmail reports whether the email may open any link right now, and whether
+// some link lists the address itself and not just its domain.
+func (s *Store) KnownEmail(email string) (known, listed bool, err error) {
+	if email, err = NormalizeEmail(email); err != nil {
+		return false, false, nil
 	}
-	return s.exists(activeRule, time.Now().Unix(), email, domainRule(email))
+	now := time.Now().Unix()
+	if known, err = s.exists(activeRule, now, email, domainRule(email)); err != nil {
+		return false, false, err
+	}
+	listed, err = s.exists(activeRule, now, email, email)
+	return known, listed, err
 }
 
 func (s *Store) CreateSession(email string, ttl time.Duration) (string, error) {

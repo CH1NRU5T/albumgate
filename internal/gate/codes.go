@@ -15,6 +15,9 @@ const (
 	maxTries = 5
 )
 
+// maxPending bounds the sign-ins and counters kept in memory at once.
+var maxPending = 10_000
+
 // codes holds emailed sign-in codes. They live in memory only: a restart just
 // means asking for a new one.
 type codes struct {
@@ -23,6 +26,7 @@ type codes struct {
 	pending  map[string]*pendingCode // by the ID given to the asking browser
 	byEmail  *limiter
 	byIP     *limiter
+	byIPDay  *limiter // mail accounts have daily limits
 	failures *limiter // wrong codes per email
 }
 
@@ -38,14 +42,23 @@ func newCodes(now func() time.Time) *codes {
 		pending: map[string]*pendingCode{},
 		byEmail: newLimiter(5, time.Hour),
 		byIP:    newLimiter(20, time.Hour),
+		byIPDay: newLimiter(50, 24*time.Hour),
 		// About 1 in 180 per year for an attacker who never stops guessing.
 		failures: newLimiter(15, 24*time.Hour),
 	}
 }
 
+// How many digits the code for an address has. Anyone can invent addresses for a
+// *@domain rule and collect guesses with each, so those codes are longer.
+const (
+	unknownEmail = 0
+	listedEmail  = 6
+	domainEmail  = 12
+)
+
 // request starts a sign-in. The code is empty when the email is not known; the
 // caller must answer the visitor the same way in both cases.
-func (c *codes) request(email string, ip netip.Addr, known bool) (id, code string, ok bool) {
+func (c *codes) request(email string, ip netip.Addr, digits int) (id, code string, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -55,17 +68,18 @@ func (c *codes) request(email string, ip netip.Addr, known bool) (id, code strin
 		}
 	}
 	c.failures.prune(now)
-	if !c.byIP.take(ipKey(ip), now) || !c.byEmail.take(email, now) {
+	if !c.byIP.take(ipKey(ip), now) || !c.byIPDay.take(ipKey(ip), now) || !c.byEmail.take(email, now) {
 		return "", "", false
 	}
-	if known {
-		n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if digits > 0 {
+		n, err := rand.Int(rand.Reader, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil))
 		if err != nil {
 			return "", "", false
 		}
-		code = fmt.Sprintf("%06d", n)
+		code = fmt.Sprintf("%0*d", digits, n)
 	}
 	id = rand.Text()
+	evict(c.pending)
 	c.pending[id] = &pendingCode{email: email, code: code, expires: now.Add(codeTTL)}
 	return id, code, true
 }
@@ -83,7 +97,11 @@ func (c *codes) verify(id, code string) string {
 		delete(c.pending, id)
 		return p.email
 	}
-	c.failures.take(p.email, now)
+	// Only a short code can be guessed. Counting the others would let invented
+	// addresses fill the memory for a day.
+	if len(p.code) == listedEmail {
+		c.failures.take(p.email, now)
+	}
 	if p.tries++; p.tries >= maxTries {
 		delete(c.pending, id)
 	}
@@ -94,6 +112,18 @@ func (c *codes) locked(email string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.failures.full(email, c.now())
+}
+
+// evict makes room by dropping some entry when a map is full. Refusing new ones
+// instead would let one flood lock everybody out.
+func evict[V any](m map[string]V) {
+	if len(m) < maxPending {
+		return
+	}
+	for k := range m {
+		delete(m, k)
+		return
+	}
 }
 
 // ipKey groups IPv6 by /64, which is what one customer usually gets.
@@ -140,6 +170,7 @@ func (l *limiter) take(key string, now time.Time) bool {
 		return false
 	}
 	if l.seen[key] == nil {
+		evict(l.seen)
 		l.seen[key] = &count{until: now.Add(l.window)}
 	}
 	l.seen[key].n++

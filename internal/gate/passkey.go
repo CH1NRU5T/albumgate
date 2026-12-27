@@ -59,6 +59,7 @@ func (p *passkeys) put(email string, data *webauthn.SessionData) string {
 		}
 	}
 	id := rand.Text()
+	evict(p.pending)
 	p.pending[id] = pendingPasskey{email, *data, now.Add(passkeyTTL)}
 	return id
 }

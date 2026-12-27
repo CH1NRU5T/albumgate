@@ -193,7 +193,9 @@ func (g *Gate) proxy(target *url.URL, prefix string) http.Handler {
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
 			h := p.Out.Header
-			for _, name := range []string{"X-Real-Ip", "Cf-Connecting-Ip", "True-Client-Ip", "X-Forwarded-Prefix"} {
+			for _, name := range []string{"X-Real-Ip", "Cf-Connecting-Ip", "True-Client-Ip", "X-Forwarded-Prefix",
+				// Ente uses no other protocols, and an upgraded connection would no longer be checked.
+				"Connection", "Upgrade"} {
 				h.Del(name)
 			}
 			h.Set("X-Forwarded-For", clientIP(p.In, g.cfg.TrustedProxies).String())
@@ -210,6 +212,11 @@ func (g *Gate) proxy(target *url.URL, prefix string) http.Handler {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			// Ente's page must not reopen from the browser cache once access ends.
+			// Museum shares our origin; a page it serves must not run as ours.
+			if prefix != "" {
+				res.Header.Add("Content-Security-Policy", "sandbox allow-forms")
+				res.Header.Set("X-Content-Type-Options", "nosniff")
+			}
 			if prefix == "" && isAlbumPage(res.Request.URL) {
 				res.Header.Set("Cache-Control", "no-store")
 			}

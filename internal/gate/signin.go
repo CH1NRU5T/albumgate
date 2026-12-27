@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/CH1NRU5T/albumgate/internal/store"
 )
@@ -83,6 +84,8 @@ func ownHeaders(h http.Header) {
 	h.Set("Cache-Control", "no-store")
 }
 
+var bodyTimeout = 15 * time.Second
+
 // own builds the handler for albumgate's pages under /_gate/.
 func (g *Gate) own() http.Handler {
 	mux := http.NewServeMux()
@@ -132,6 +135,8 @@ func (g *Gate) own() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ownHeaders(w.Header())
+		// These requests are small; a slow one must not hold memory for long.
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyTimeout))
 		csrf.Handler(mux).ServeHTTP(w, r)
 	})
 }
@@ -154,16 +159,19 @@ func (g *Gate) requestCode(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest)
 		return
 	}
-	known := g.isAdmin(email)
-	if !known {
-		known, err = g.store.KnownEmail(email)
-	}
+	known, listed, err := g.store.KnownEmail(email)
 	if err != nil {
 		log.Printf("sign-in failed: %v", err)
 		apiError(w, http.StatusServiceUnavailable)
 		return
 	}
-	id, code, ok := g.codes.request(email, clientIP(r, g.cfg.TrustedProxies), known)
+	digits := unknownEmail
+	if listed || g.isAdmin(email) {
+		digits = listedEmail
+	} else if known {
+		digits = domainEmail
+	}
+	id, code, ok := g.codes.request(email, clientIP(r, g.cfg.TrustedProxies), digits)
 	if !ok {
 		apiError(w, http.StatusTooManyRequests)
 		return
@@ -185,7 +193,7 @@ func (g *Gate) verifyCode(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	email := g.codes.verify(in.ID, strings.TrimSpace(in.Code))
+	email := g.codes.verify(in.ID, strings.ReplaceAll(in.Code, " ", ""))
 	if email == "" {
 		apiError(w, http.StatusUnauthorized)
 		return

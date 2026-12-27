@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -111,6 +112,8 @@ func classify(method, escapedPath string) (string, class) {
 	return "", classRefuse
 }
 
+var tokenChars = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 var errAmbiguousToken = errors.New("ambiguous link token")
 
 // linkToken returns the link token of a request, wherever museum might read it
@@ -125,7 +128,8 @@ func linkToken(r *http.Request) (string, error) {
 		if v == "" || v == token {
 			continue
 		}
-		if token != "" {
+		// Museum trims spaces from a header, so "TOKEN " would reach it as TOKEN.
+		if token != "" || !tokenChars.MatchString(v) {
 			return "", errAmbiguousToken
 		}
 		token = v

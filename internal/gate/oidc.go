@@ -35,10 +35,13 @@ type oidcLogin struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
+
+	limitMu sync.Mutex
+	byIP    *limiter
 }
 
 func newOIDCLogin(cfg OIDC, origin string) *oidcLogin {
-	return &oidcLogin{OIDC: cfg, redirectURL: origin + "/_gate/oidc/callback", client: &http.Client{Timeout: 15 * time.Second}}
+	return &oidcLogin{OIDC: cfg, redirectURL: origin + "/_gate/oidc/callback", client: &http.Client{Timeout: 15 * time.Second}, byIP: newLimiter(60, 10*time.Minute)}
 }
 
 // discover reads the provider's settings on first use, so that albumgate can
@@ -116,7 +119,22 @@ func (o *oidcLogin) email(ctx context.Context, code, nonce, verifier string) (st
 	return store.NormalizeEmail(claims.Email)
 }
 
+// tooMany limits how often one address can make us call the provider, which
+// might otherwise block us.
+func (g *Gate) tooMany(w http.ResponseWriter, r *http.Request) bool {
+	g.oidc.limitMu.Lock()
+	ok := g.oidc.byIP.take(ipKey(clientIP(r, g.cfg.TrustedProxies)), time.Now())
+	g.oidc.limitMu.Unlock()
+	if !ok {
+		g.render(w, http.StatusTooManyRequests, pageData{Problem: "Too many attempts. Try again later."})
+	}
+	return !ok
+}
+
 func (g *Gate) oidcStart(w http.ResponseWriter, r *http.Request) {
+	if g.tooMany(w, r) {
+		return
+	}
 	_, conf, err := g.oidc.discover()
 	if err != nil {
 		log.Printf("identity provider: %v", err)
@@ -131,6 +149,9 @@ func (g *Gate) oidcStart(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gate) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	g.setCookie(w, g.flowCookie, "", -1)
+	if g.tooMany(w, r) {
+		return
+	}
 	fail := func(status int, err error) {
 		log.Printf("sign-in with %s failed: %v", g.oidc.Name, err)
 		g.render(w, status, pageData{Problem: "Signing in with " + g.oidc.Name + " did not work."})

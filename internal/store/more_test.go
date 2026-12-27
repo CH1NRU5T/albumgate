@@ -101,3 +101,23 @@ func TestPasskeys(t *testing.T) {
 		t.Fatal("passkey survived removal")
 	}
 }
+
+// The Kelvin sign lower-cases to a plain k, so another mailbox at a sign-in
+// provider could pass for ann's.
+func TestLookalikeEmails(t *testing.T) {
+	for _, s := range []string{"\u212Aim@x.com", "kim@\u212A.com", "ann@x\u3002com", "\u0430nn@x.com"} {
+		if got, err := NormalizeEmail(s); err == nil {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
+
+func TestListedEmail(t *testing.T) {
+	s, _ := open(t)
+	add(t, s, "TOKENAAAAA", time.Time{}, "ann@x.com", "*@x.com")
+	for email, want := range map[string][2]bool{"ann@x.com": {true, true}, "bob@x.com": {true, false}, "ann@y.com": {}} {
+		if known, listed, err := s.KnownEmail(email); err != nil || known != want[0] || listed != want[1] {
+			t.Errorf("%s: %v %v %v", email, known, listed, err)
+		}
+	}
+}

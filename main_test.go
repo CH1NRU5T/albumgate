@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CH1NRU5T/albumgate/internal/store"
 )
@@ -176,5 +178,49 @@ func TestConfig(t *testing.T) {
 		if _, err := load(bad); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+}
+
+// Past the limit, connections wait their turn instead of taking memory.
+func TestConnectionLimit(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &limitListener{Listener: inner, slots: make(chan struct{}, 2)}
+	defer l.Close()
+	accepted := make(chan net.Conn, 5)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	for range 3 {
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	first := <-accepted
+	<-accepted
+	select {
+	case <-accepted:
+		t.Fatal("a third connection got in")
+	case <-time.After(100 * time.Millisecond):
+	}
+	first.Close()
+	first.Close() // must not free a second place
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no place was freed")
+	}
+	if len(l.slots) != 2 {
+		t.Fatalf("%d places taken", len(l.slots))
 	}
 }
