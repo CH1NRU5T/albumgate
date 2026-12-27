@@ -3,14 +3,26 @@ name: albumgate-e2e
 services:
   albumgate:
     build: ../..
-    ports: ["127.0.0.1:28000:8000"]
+    ports: ["127.0.0.1:28000:8000", "127.0.0.1:29000:29000"]
     environment:
       ALBUMGATE_PUBLIC_URL: http://localhost:28000
       ALBUMGATE_SMTP_HOST: mailpit
       ALBUMGATE_SMTP_PORT: "1025"
       ALBUMGATE_SMTP_FROM: "Albums <gate@example.org>"
+      ALBUMGATE_OIDC_ISSUER: http://localhost:29000/dex
+      ALBUMGATE_OIDC_NAME: Dex
+      ALBUMGATE_OIDC_CLIENT_ID: albumgate
+      ALBUMGATE_OIDC_CLIENT_SECRET: "${E2E_PASSWORD}"
     volumes: ["gate:/data"]
     mem_limit: 64m
+  # Shares albumgate's network, so that localhost:29000 is the same provider for
+  # albumgate and for the browser.
+  dex:
+    image: ghcr.io/dexidp/dex
+    network_mode: service:albumgate
+    command: dex serve /dex.yaml
+    environment: {DEX_CLIENT_SECRET: "${E2E_PASSWORD}"}
+    configs: [{source: dex, target: /dex.yaml}]
   mailpit:
     image: axllent/mailpit
     ports: ["127.0.0.1:28025:8025"]
@@ -43,6 +55,19 @@ services:
 volumes:
   gate:
 configs:
+  dex:
+    content: |
+      issuer: http://localhost:29000/dex
+      storage: {type: memory}
+      web: {http: "0.0.0.0:29000"}
+      oauth2: {skipApprovalScreen: true}
+      # Signs everyone in as kilgore@kilgore.trout.
+      connectors: [{type: mockCallback, id: mock, name: Mock}]
+      staticClients:
+        - id: albumgate
+          name: albumgate
+          redirectURIs: ["http://localhost:28000/_gate/oidc/callback"]
+          secretEnv: DEX_CLIENT_SECRET
   creds:
     content: |
       db: {host: postgres, port: 5432, name: ente_db, user: pguser, password: "${E2E_PASSWORD}"}

@@ -128,6 +128,29 @@ test("an approved visitor signs in and the photo decrypts", async ({ request }) 
   expect(leaks).toEqual([]);
 });
 
+test("signing in with a provider returns to the album with its key", async ({ page }) => {
+  const [, token, key] = link.match(/t=(\w+)#(\w+)/);
+  const leaks = [];
+  page.on("request", (r) => {
+    const sent = r.url().split("#")[0] + (r.postData() ?? "") + JSON.stringify(r.headers());
+    if (sent.includes(key) || (r.url().includes(":29000") && sent.includes(token))) leaks.push(r.url());
+  });
+  const provider = page.getByRole("button", { name: "Continue with Dex" });
+  await page.goto(link);
+  await provider.click();
+  await expect(page.getByText(LOCKED)).toBeVisible();
+  await expect(page.getByText("kilgore@kilgore.trout")).toBeVisible();
+
+  albumgate("link", "allow", id, "kilgore@kilgore.trout");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await provider.click();
+  await expect(page.getByText("1 memory")).toBeVisible();
+  expect(page.url()).toBe(link);
+  await openFirstPhoto(page, 1600);
+  expect(leaks).toEqual([]);
+  expect(await page.evaluate(() => sessionStorage.getItem("albumgate-return"))).toBeNull();
+});
+
 test("a guest can add photos, small and multipart", async () => {
   await owner.getByText("Allow adding photos", { exact: true }).click();
   await expect(async () => {
