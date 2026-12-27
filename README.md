@@ -2,9 +2,15 @@
 
 Access control for self-hosted Ente share links: you choose which email addresses may open each public album link.
 
-**Status: in development, not ready for real use.** Working today: the gate, sign-in with an emailed code or an identity provider (OIDC), and the command line. Next: an admin page, a published image and setup guides. See [docs/PLAN.md](docs/PLAN.md).
+**Status: in development, not ready for real use.** Working today: the gate, sign-in, the admin page, the access log and the command line. Next: a published image and setup guides. See [docs/PLAN.md](docs/PLAN.md).
 
 albumgate is not affiliated with Ente.
+
+## Signing in
+
+A visitor types their email address and gets a 6-digit code. They can then save a passkey, so that next time a fingerprint, face or screen lock is enough. This needs only a mail account that can send the codes.
+
+Signing in through Google or another identity provider is optional.
 
 ## Settings
 
@@ -15,6 +21,8 @@ albumgate is not affiliated with Ente.
 | `ALBUMGATE_OIDC_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET` | none | Identity provider, such as `https://accounts.google.com` |
 | `ALBUMGATE_OIDC_NAME` | from the issuer | Text on the "Continue with" button |
 | `ALBUMGATE_OIDC_TRUST_EMAIL` | `no` | `yes` accepts emails from a provider that does not say whether they are verified. Only use it for a provider where you control the accounts |
+| `ALBUMGATE_ADMIN_EMAILS` | none | Who may use the admin page at `<public URL>/_gate/admin`, separated by commas. Without it, there is no admin page |
+| `ALBUMGATE_LOG_DAYS` | `90` | How long the access log is kept. `0` turns it off |
 | `ALBUMGATE_UNREGISTERED_LINKS` | `deny` | `allow` leaves links you have not added open to anyone |
 | `ALBUMGATE_ACCOUNT_API` | `allow` | `deny` serves only share links under `/api`, not Ente logins and sync |
 | `ALBUMGATE_TRUSTED_PROXIES` | none | Addresses of the proxy or tunnel in front, such as `172.16.0.0/12`. Without it, all visitors share one rate limit |
@@ -26,6 +34,8 @@ Set up mail, an identity provider, or both. Secrets can come from a file instead
 Ente's web container needs `ENTE_API_ORIGIN=<public URL>/api`. Museum must not be publicly reachable any other way, or the gate can be bypassed.
 
 ## Managing links
+
+Use the admin page, or the command line:
 
 ```sh
 docker compose exec albumgate /albumgate link add --label "Goa trip" --allow ann@example.com

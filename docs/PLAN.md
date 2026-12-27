@@ -100,20 +100,22 @@ Before forwarding, albumgate removes its own cookie and any client-supplied forw
 
 - The page keeps the full link in `sessionStorage` and restores it afterwards. The server never receives a return address, so there is no open redirect to protect.
 - **Email code:** 6 digits, 10 minutes, single use, 5 attempts, limits per email and per IP. Codes stay in memory only. A code is sent only to an address that is allowed somewhere, but the page always says the same thing.
-- **OIDC:** authorization code with PKCE, `state` and `nonce`, held in a short-lived `HttpOnly` cookie. `email_verified` must be true. Microsoft Entra often omits that claim, so it needs an explicit per-provider `trust_email` setting.
+- **Passkeys** (added in milestone 4): offered after a code, so that later visits need no email. A passkey cannot prove an email address, so the first visit still needs a code or a provider. Adding one, and using the admin page, needs a sign-in from the last 24 hours.
+- **OIDC** (optional): authorization code with PKCE, `state` and `nonce`, held in a short-lived `HttpOnly` cookie. `email_verified` must be true. Microsoft Entra often omits that claim, so it needs an explicit per-provider `trust_email` setting.
 - **Session:** random 256-bit ID in a `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), stored only as a hash. No signing key is needed.
 
 ### Technology
 
-Go, standard library first: `net/http`, `httputil.ReverseProxy`, `html/template`, and `http.CrossOriginProtection` for CSRF. Three dependencies: `modernc.org/sqlite` (no C code, so easy arm64 builds), `coreos/go-oidc`, `golang.org/x/oauth2`. Configuration is environment variables only, with `_FILE` variants for secrets. YAML is left out because env vars cover it.
+Go, standard library first: `net/http`, `httputil.ReverseProxy`, `html/template`, and `http.CrossOriginProtection` for CSRF. Four dependencies: `modernc.org/sqlite` (no C code, so easy arm64 builds), `coreos/go-oidc`, `golang.org/x/oauth2`, `go-webauthn/webauthn`. Configuration is environment variables only, with `_FILE` variants for secrets. YAML is left out because env vars cover it.
 
 ## 3. Data model (SQLite)
 
 | Table | Columns |
 |---|---|
 | `links` | id, token_hash (unique), label, enabled, expires_at, created_at |
-| `link_rules` | link_id, kind (`email` or `domain`), value |
+| `link_rules` | link_id, value (`ann@x.com` or `*@x.com`) |
 | `sessions` | id_hash, email, created_at, expires_at |
+| `passkeys` | id, email, handle, data, created_at |
 | `access_log` | at, link_id, email, action (`open`, `refused`, `sign_in`), ip |
 
 The log records one `open` per visit (on `info`), not one per photo.
@@ -169,7 +171,7 @@ Mobile apps keep their private address. Recommended here: `account_api: deny` pl
 1. Research and plan (this document).
 2. Gate core: proxy, classifier, CLI, email codes, sessions, bypass suite, **and the real-Ente browser tests**. These move here from later because they catch the costliest mistakes.
 3. OIDC.
-4. Admin page and access log.
+4. Admin page, access log and passkeys.
 5. Image, CI publishing, `selftest`, guides.
 6. Attacker-style review, fixes, v0.1.0.
 

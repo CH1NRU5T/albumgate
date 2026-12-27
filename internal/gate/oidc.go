@@ -154,7 +154,7 @@ func (g *Gate) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, err)
 		return
 	}
-	if !g.startSession(w, email) {
+	if !g.startSession(w, r, email) {
 		return
 	}
 	http.Redirect(w, r, "/_gate/return", http.StatusSeeOther)

@@ -11,10 +11,8 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +32,7 @@ const usage = `usage:
   albumgate link allow ID EMAIL|*@DOMAIN...
   albumgate link deny ID EMAIL|*@DOMAIN...
   albumgate link enable|disable ID
+  albumgate link expire ID YYYY-MM-DD|never
 
 Without a URL, "link add" asks for it, which keeps the album key out of your shell history.`
 
@@ -116,27 +115,6 @@ func healthcheck(getenv func(string) string) error {
 	return nil
 }
 
-var validToken = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
-
-// shareToken takes the token out of a share link and drops the #key first.
-// Errors never quote the link.
-func shareToken(link string) (string, error) {
-	link, _, _ = strings.Cut(strings.TrimSpace(link), "#")
-	bad := errors.New("that is not an Ente share link (expected https://host/?t=...)")
-	u, err := url.Parse(link)
-	if err != nil || u.Host == "" {
-		return "", bad
-	}
-	token := u.Query().Get("t")
-	if token == "" {
-		token = strings.TrimPrefix(strings.Trim(u.Path, "/"), "c/")
-	}
-	if !validToken.MatchString(token) {
-		return "", bad
-	}
-	return token, nil
-}
-
 func link(s *store.Store, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
@@ -155,6 +133,20 @@ func link(s *store.Store, args []string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("link %d: %w", id, err)
 		}
 		fmt.Fprintf(out, "Link %d %sd.\n", id, cmd)
+		return nil
+	case cmd == "expire" && len(rest) == 2:
+		id, err := linkID(rest[0])
+		if err != nil {
+			return err
+		}
+		until, err := gate.ParseExpiry(strings.TrimPrefix(rest[1], "never"))
+		if err != nil {
+			return err
+		}
+		if err := s.SetExpiry(id, until); err != nil {
+			return fmt.Errorf("link %d: %w", id, err)
+		}
+		fmt.Fprintf(out, "Link %d: last day is %s.\n", id, rest[1])
 		return nil
 	case (cmd == "allow" || cmd == "deny") && len(rest) >= 2:
 		id, err := linkID(rest[0])
@@ -241,17 +233,13 @@ func linkAdd(s *store.Store, args []string, in io.Reader, out io.Writer) error {
 		fmt.Fprint(out, "Paste the share link: ")
 		raw, _ = bufio.NewReader(in).ReadString('\n')
 	}
-	token, err := shareToken(raw)
+	token, err := gate.ShareToken(raw)
 	if err != nil {
 		return err
 	}
-	var until time.Time
-	if expires != "" {
-		day, err := time.ParseInLocation(time.DateOnly, expires, time.Local)
-		if err != nil {
-			return errors.New("--expires needs a date such as 2027-01-31")
-		}
-		until = day.AddDate(0, 0, 1) // through the end of that day
+	until, err := gate.ParseExpiry(expires)
+	if err != nil {
+		return err
 	}
 	id, err := s.AddLink(token, label, until, allow)
 	if err != nil {
@@ -277,7 +265,7 @@ func linkList(s *store.Store, out io.Writer) error {
 			state = "off"
 		}
 		if !l.Expires.IsZero() {
-			expires = l.Expires.Add(-time.Second).Format(time.DateOnly)
+			expires = gate.LastDay(l.Expires)
 			if !time.Now().Before(l.Expires) {
 				state = "expired"
 			}

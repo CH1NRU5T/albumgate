@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .Refused}}Private album{{else if .Problem}}Sign-in failed{{else if .Email}}Signed in{{else}}Sign in{{end}}</title>
+<title>{{if .Refused}}Private album{{else if .Problem}}Sign-in failed{{else if .NotAdmin}}Not an administrator{{else if .Email}}Signed in{{else}}Sign in{{end}}</title>
 <link rel="stylesheet" href="/_gate/gate.css">
 <script src="/_gate/gate.js" defer></script>
 <main>
@@ -14,14 +14,21 @@
 <h1>Sign-in failed</h1>
 <p>{{.Problem}}</p>
 <p><a class="button" href="/_gate/return">Try again</a></p>
+{{- else if .NotAdmin}}
+<h1>Not an administrator</h1>
+<p>This address cannot manage links.</p>
 {{- else if .Return}}
 <p id="return">Opening your album…</p>
 <noscript><p>Turn on JavaScript to view albums.</p></noscript>
 {{- else if .Email}}
 <h1>Signed in</h1>
 <p>Open an album link to view it.</p>
+{{- if .Admin}}
+<p><a class="button" href="/_gate/admin">Manage links</a></p>
+{{- end}}
 {{- else}}
 <h1>Sign in to continue</h1>
+<div id="sign-in">
 <noscript><p>Turn on JavaScript to sign in and view albums.</p></noscript>
 {{- if .Provider}}
 <button type="button" id="provider">Continue with {{.Provider}}</button>
@@ -43,10 +50,23 @@
 <button type="button" id="restart" class="link">Use a different email</button>
 </form>
 {{- end}}
+<p><button type="button" id="passkey" class="link" hidden>Use a saved passkey</button></p>
+</div>
+<section id="offer" hidden>
+<p>Save a passkey to sign in next time with your fingerprint, face or screen lock instead of a code.</p>
+<button type="button" id="save-passkey">Save a passkey</button>
+<button type="button" id="skip" class="link">Not now</button>
+</section>
 <p id="message" role="alert"></p>
 {{- end}}
 {{- if .Email}}
 <p class="who">You are signed in as {{.Email}}.</p>
+{{- if .Account}}
+<p><button type="button" id="save-passkey" class="quiet" hidden>Save a passkey</button></p>
+{{- if .Passkeys}}
+<p><button type="button" id="remove-passkeys" class="quiet">Remove my passkeys ({{.Passkeys}})</button></p>
+{{- end}}
+{{- end}}
 <button type="button" id="signout">Sign out</button>
 <p id="message" role="alert"></p>
 {{- end}}

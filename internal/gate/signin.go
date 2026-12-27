@@ -21,6 +21,10 @@ var page = template.Must(template.ParseFS(static, "static/page.html"))
 type pageData struct {
 	Email    string // signed-in visitor
 	Refused  bool
+	NotAdmin bool   // signed in, but not allowed to manage links
+	Admin    bool   // link to the admin page
+	Account  bool   // the visitor's own page
+	Passkeys int    // how many the visitor saved
 	Problem  string // why signing in failed
 	Return   bool   // send the browser back to the album it came from
 	Mail     bool   // offer an emailed code
@@ -45,20 +49,16 @@ func albumToken(u *url.URL) string {
 // that the browser keeps the #key. The page holds no album data; the API is
 // what is protected.
 func (g *Gate) serveAlbumPage(w http.ResponseWriter, r *http.Request) {
-	ok, err := g.mayOpen(r, albumToken(r.URL))
-	var email string
-	if err == nil && !ok {
-		email, err = g.visitor(r)
-	}
+	ok, email, err := g.mayOpen(r, albumToken(r.URL))
 	switch {
 	case err != nil:
-		log.Printf("access check failed: %v", err)
-		http.Error(w, "Something went wrong. Try again later.", http.StatusServiceUnavailable)
+		serverError(w, err)
 	case ok:
 		g.web.ServeHTTP(w, r)
 	case email == "":
 		g.render(w, http.StatusUnauthorized, pageData{})
 	default:
+		g.record(r, albumToken(r.URL), email, actionRefused)
 		g.render(w, http.StatusForbidden, pageData{Email: email, Refused: true})
 	}
 }
@@ -88,11 +88,15 @@ func (g *Gate) own() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_gate/{$}", func(w http.ResponseWriter, r *http.Request) {
 		email, err := g.visitor(r)
+		var keys [][]byte
+		if err == nil && email != "" {
+			_, keys, err = g.store.Passkeys(email)
+		}
 		if err != nil {
-			http.Error(w, "Something went wrong. Try again later.", http.StatusServiceUnavailable)
+			serverError(w, err)
 			return
 		}
-		g.render(w, http.StatusOK, pageData{Email: email})
+		g.render(w, http.StatusOK, pageData{Email: email, Account: true, Passkeys: len(keys), Admin: g.isAdmin(email)})
 	})
 	for _, name := range []string{"gate.js", "gate.css"} {
 		mux.HandleFunc("GET /_gate/"+name, func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +110,16 @@ func (g *Gate) own() http.Handler {
 	if g.oidc != nil {
 		mux.HandleFunc("GET /_gate/oidc/start", g.oidcStart)
 		mux.HandleFunc("GET /_gate/oidc/callback", g.oidcCallback)
+	}
+	if len(g.cfg.Admins) > 0 {
+		g.adminRoutes(mux)
+	}
+	if g.passkeys != nil {
+		mux.HandleFunc("POST /_gate/passkey/register", g.registerPasskey)
+		mux.HandleFunc("POST /_gate/passkey/register/finish", g.finishRegisterPasskey)
+		mux.HandleFunc("POST /_gate/passkey/login", g.passkeySignIn)
+		mux.HandleFunc("POST /_gate/passkey/login/finish", g.finishPasskeySignIn)
+		mux.HandleFunc("POST /_gate/passkey/remove", g.removePasskeys)
 	}
 	mux.HandleFunc("GET /_gate/return", func(w http.ResponseWriter, r *http.Request) {
 		g.render(w, http.StatusOK, pageData{Return: true})
@@ -140,7 +154,10 @@ func (g *Gate) requestCode(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest)
 		return
 	}
-	known, err := g.store.KnownEmail(email)
+	known := g.isAdmin(email)
+	if !known {
+		known, err = g.store.KnownEmail(email)
+	}
 	if err != nil {
 		log.Printf("sign-in failed: %v", err)
 		apiError(w, http.StatusServiceUnavailable)
@@ -173,13 +190,13 @@ func (g *Gate) verifyCode(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusUnauthorized)
 		return
 	}
-	if g.startSession(w, email) {
+	if g.startSession(w, r, email) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
 // startSession signs the visitor in, or answers with an error.
-func (g *Gate) startSession(w http.ResponseWriter, email string) bool {
+func (g *Gate) startSession(w http.ResponseWriter, r *http.Request, email string) bool {
 	id, err := g.store.CreateSession(email, g.cfg.SessionTTL)
 	if err != nil {
 		log.Printf("sign-in failed: %v", err)
@@ -187,6 +204,7 @@ func (g *Gate) startSession(w http.ResponseWriter, email string) bool {
 		return false
 	}
 	g.setCookie(w, g.cookieName, id, int(g.cfg.SessionTTL.Seconds()))
+	g.record(r, "", email, actionSignIn)
 	return true
 }
 
@@ -207,4 +225,19 @@ func (g *Gate) setCookie(w http.ResponseWriter, name, value string, maxAge int) 
 		Name: name, Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: g.cfg.PublicURL.Scheme == "https",
 	})
+}
+
+const (
+	actionOpen    = "open"
+	actionRefused = "refused"
+	actionSignIn  = "sign_in"
+)
+
+// record writes to the access log. A full disk must not lock visitors out, so
+// a failure is only reported.
+func (g *Gate) record(r *http.Request, token, email, action string) {
+	ip := clientIP(r, g.cfg.TrustedProxies).String()
+	if err := g.store.Log(token, email, action, ip, g.cfg.LogRetention); err != nil {
+		log.Printf("access log: %v", err)
+	}
 }

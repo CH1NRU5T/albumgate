@@ -32,7 +32,7 @@ const choose = async (page, open, path) => {
   await (await chooser).setFiles(path);
 };
 
-const signIn = async (page, request, email) => {
+const signIn = async (page, request, email, offer = "Not now") => {
   await page.getByLabel("Email address").fill(email);
   await page.getByRole("button", { name: "Email me a code" }).click();
   await expect(page.getByLabel("Code", { exact: true })).toBeFocused();
@@ -42,7 +42,9 @@ const signIn = async (page, request, email) => {
     code = (await res.json()).messages[0].Subject.match(/\d{6}/)[0];
   }).toPass();
   await page.getByLabel("Code", { exact: true }).fill(code);
+  const passkeys = await page.evaluate(() => !!window.PublicKeyCredential?.parseRequestOptionsFromJSON);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  if (passkeys) await page.getByRole("button", { name: offer }).click();
 };
 
 const openFirstPhoto = async (page, width) => {
@@ -149,6 +151,53 @@ test("signing in with a provider returns to the album with its key", async ({ pa
   await openFirstPhoto(page, 1600);
   expect(leaks).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem("albumgate-return"))).toBeNull();
+});
+
+test("a saved passkey replaces the code next time", async ({ page, request, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium can simulate a passkey");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+  });
+  await page.goto(link);
+  await signIn(page, request, ann, "Save a passkey");
+  await expect(page.getByText("1 memory")).toBeVisible();
+
+  await page.goto(`${GATE}/_gate/`);
+  await expect(page.getByRole("button", { name: "Remove my passkeys (1)" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await page.goto(link);
+  await page.getByRole("button", { name: "Use a saved passkey" }).click();
+  await expect(page.getByText("1 memory")).toBeVisible();
+  expect(page.url()).toBe(link);
+});
+
+test("the owner manages links and sees who opened them", async ({ page, request, browserName }) => {
+  const label = `Admin ${browserName}`;
+  await page.goto(`${GATE}/_gate/admin`);
+  await signIn(page, request, `admin-${browserName}@example.org`);
+  await expect(page.getByRole("heading", { name: "Protect a link" })).toBeVisible();
+  const form = page.locator("#add-form");
+  await form.getByLabel("Ente share link").fill(`${GATE}/?t=ADMIN${browserName}#topSecretKey`);
+  await form.getByLabel("Name").fill(label);
+  await form.getByLabel("Who can open it").fill("cat@example.org, dan@example.org");
+  const sent = page.waitForRequest((r) => r.method() === "POST");
+  await form.getByRole("button", { name: "Protect link" }).click();
+  expect((await sent).postData()).toContain("ADMIN");
+  expect((await sent).postData()).not.toContain("topSecretKey");
+
+  const card = page.getByRole("region", { name: label });
+  await card.getByRole("button", { name: `Remove cat@example.org from ${label}` }).click();
+  await expect(card.getByText("cat@example.org")).toHaveCount(0);
+  await expect(card.getByText("dan@example.org")).toBeVisible();
+  await card.getByRole("button", { name: "Turn off" }).click();
+  await expect(card.getByText("Off", { exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "Access log" }).click();
+  await expect(page.getByRole("row", { name: new RegExp(`${ann}.*Opened`) }).first()).toBeVisible();
+  await expect(page.getByRole("row", { name: new RegExp(`${bob}.*Refused`) }).first()).toBeVisible();
 });
 
 test("a guest can add photos, small and multipart", async () => {

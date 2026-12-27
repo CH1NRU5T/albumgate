@@ -24,6 +24,8 @@ type Config struct {
 	AllowUnregistered bool // let links albumgate does not know through
 	DenyAccountAPI    bool // serve only public link routes under /api
 	SessionTTL        time.Duration
+	Admins            []string                       // emails that may manage links
+	LogRetention      time.Duration                  // 0 keeps no access log
 	TrustedProxies    []netip.Prefix                 // may set X-Forwarded-For
 	SendCode          func(email, code string) error // nil: no emailed codes
 	OIDC              *OIDC                          // nil: no identity provider
@@ -37,6 +39,8 @@ type Gate struct {
 	flowCookie string // an OIDC sign-in in progress
 	oidc       *oidcLogin
 	codes      *codes
+	passkeys   *passkeys
+	freshFor   time.Duration // how old a sign-in may be to manage links or add a passkey
 	ownPages   http.Handler
 	web        http.Handler
 	museum     http.Handler
@@ -50,6 +54,11 @@ func New(cfg Config, s *store.Store) *Gate {
 	g.flowCookie = g.cookieName + "-oidc"
 	if cfg.OIDC != nil {
 		g.oidc = newOIDCLogin(*cfg.OIDC, g.origin)
+	}
+	g.freshFor = 24 * time.Hour
+	var err error
+	if g.passkeys, err = newPasskeys(cfg.PublicURL.Hostname(), g.origin); err != nil {
+		log.Printf("passkeys are unavailable: %v", err)
 	}
 	g.codes = newCodes(time.Now)
 	g.ownPages = g.own()
@@ -100,7 +109,7 @@ func (g *Gate) serveAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusForbidden)
 			return
 		}
-		ok, err := g.mayOpen(r, token)
+		ok, email, err := g.mayOpen(r, token)
 		if err != nil {
 			log.Printf("access check failed: %v", err)
 			apiError(w, http.StatusServiceUnavailable)
@@ -110,27 +119,32 @@ func (g *Gate) serveAPI(w http.ResponseWriter, r *http.Request) {
 			apiError(w, http.StatusForbidden)
 			return
 		}
+		// The album page asks for this once each time it is opened.
+		if email != "" && strings.HasSuffix(path, "/info") {
+			g.record(r, token, email, actionOpen)
+		}
 	}
 	out := r.Clone(r.Context())
 	out.URL.Path, out.URL.RawPath = path, ""
 	g.museum.ServeHTTP(w, out)
 }
 
-// mayOpen is the link policy.
-func (g *Gate) mayOpen(r *http.Request, token string) (bool, error) {
+// mayOpen is the link policy. It also returns who is asking, or "".
+func (g *Gate) mayOpen(r *http.Request, token string) (ok bool, email string, err error) {
 	if token == "" {
-		return false, nil
+		return false, "", nil
 	}
 	if g.cfg.AllowUnregistered {
 		if known, err := g.store.Registered(token); err != nil || !known {
-			return err == nil, err
+			return err == nil, "", err
 		}
 	}
-	email, err := g.visitor(r)
+	email, err = g.visitor(r)
 	if err != nil || email == "" {
-		return false, err
+		return false, "", err
 	}
-	return g.store.Allowed(token, email)
+	ok, err = g.store.Allowed(token, email)
+	return ok, email, err
 }
 
 // visitor returns the signed-in email, or "".
@@ -140,6 +154,15 @@ func (g *Gate) visitor(r *http.Request) (string, error) {
 		return "", nil
 	}
 	return g.store.SessionEmail(c.Value)
+}
+
+// recentEmail is visitor for someone who signed in lately.
+func (g *Gate) recentEmail(r *http.Request) (string, error) {
+	c, err := r.Cookie(g.cookieName)
+	if err != nil {
+		return "", nil
+	}
+	return g.store.RecentSession(c.Value, g.freshFor)
 }
 
 // sameOrigin refuses pages on other sites and on other ports of our host,

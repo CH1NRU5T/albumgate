@@ -13,6 +13,7 @@ import (
 
 	"github.com/CH1NRU5T/albumgate/internal/gate"
 	"github.com/CH1NRU5T/albumgate/internal/mailer"
+	"github.com/CH1NRU5T/albumgate/internal/store"
 )
 
 type config struct {
@@ -90,6 +91,22 @@ func loadConfig(getenv func(string) string) (config, error) {
 		fail("SESSION_DAYS", "must be between 1 and 400")
 	}
 	c.gate.SessionTTL = time.Duration(days) * 24 * time.Hour
+	logDays, err := strconv.Atoi(get("LOG_DAYS", "90"))
+	if err != nil || logDays < 0 || logDays > 3650 {
+		fail("LOG_DAYS", "must be between 0 and 3650")
+	}
+	c.gate.LogRetention = time.Duration(logDays) * 24 * time.Hour
+	for s := range strings.SplitSeq(get("ADMIN_EMAILS", ""), ",") {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
+		email, err := store.NormalizeEmail(s)
+		if err != nil || strings.HasPrefix(email, "*") {
+			fail("ADMIN_EMAILS", "must be email addresses separated by commas")
+			break
+		}
+		c.gate.Admins = append(c.gate.Admins, email)
+	}
 	for s := range strings.SplitSeq(get("TRUSTED_PROXIES", ""), ",") {
 		if s = strings.TrimSpace(s); s == "" {
 			continue

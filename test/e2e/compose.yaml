@@ -6,6 +6,7 @@ services:
     ports: ["127.0.0.1:28000:8000", "127.0.0.1:29000:29000"]
     environment:
       ALBUMGATE_PUBLIC_URL: http://localhost:28000
+      ALBUMGATE_ADMIN_EMAILS: admin-chromium@example.org,admin-webkit@example.org
       ALBUMGATE_SMTP_HOST: mailpit
       ALBUMGATE_SMTP_PORT: "1025"
       ALBUMGATE_SMTP_FROM: "Albums <gate@example.org>"

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{if .ShowLog}}Access log{{else}}Links{{end}} · albumgate</title>
+<link rel="stylesheet" href="/_gate/gate.css">
+<script src="/_gate/gate.js" defer></script>
+<main class="admin">
+<header>
+<nav>
+<a href="/_gate/admin"{{if not .ShowLog}} aria-current="page"{{end}}>Links</a>
+<a href="/_gate/admin/log"{{if .ShowLog}} aria-current="page"{{end}}>Access log</a>
+<a href="/_gate/">{{.Email}}</a>
+</nav>
+</header>
+{{- if .ShowLog}}
+<h1>Access log</h1>
+{{- if .LogDays}}
+<p>Entries are kept for {{.LogDays}} days. The newest 500 are shown.</p>
+{{- else}}
+<p>The access log is turned off.</p>
+{{- end}}
+{{- if .Log}}
+<div class="scroll">
+<table>
+<thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Album</th><th scope="col">Address</th></tr></thead>
+<tbody>
+{{- range .Log}}
+<tr><td><time datetime="{{.At.Format "2006-01-02T15:04:05Z07:00"}}">{{.At.Format "2006-01-02 15:04 MST"}}</time></td><td>{{.Email}}</td><td>{{action .Action}}</td><td>{{if .Link}}{{.Link}}{{else if ne .Action "sign_in"}}Unknown link{{end}}</td><td>{{.IP}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+</div>
+{{- else if .LogDays}}
+<p>Nothing yet.</p>
+{{- end}}
+{{- else}}
+<h1>Links</h1>
+{{- if .Problem}}
+<p id="message" role="alert">{{.Problem}}</p>
+{{- end}}
+{{- range .Links}}
+<section aria-labelledby="link-{{.ID}}">
+<h2 id="link-{{.ID}}">{{.Label}}{{if not .Enabled}} <span class="state">Off</span>{{else if expired .Expires}} <span class="state">Expired</span>{{end}}</h2>
+{{- $link := .}}
+{{- if .Allow}}
+<ul>
+{{- range .Allow}}
+<li><span>{{.}}</span>
+<form method="post" action="/_gate/admin/links/{{$link.ID}}/deny"><input type="hidden" name="rule" value="{{.}}"><button class="link" aria-label="Remove {{.}} from {{$link.Label}}">Remove</button></form></li>
+{{- end}}
+</ul>
+{{- else}}
+<p>Nobody can open this album yet.</p>
+{{- end}}
+<form method="post" action="/_gate/admin/links/{{.ID}}/allow" class="row">
+<label for="rule-{{.ID}}">Allow someone</label>
+<input id="rule-{{.ID}}" name="rule" placeholder="ann@example.com or *@example.com" autocapitalize="none" spellcheck="false" required>
+<button>Allow</button>
+</form>
+<form method="post" action="/_gate/admin/links/{{.ID}}/expires" class="row">
+<label for="expires-{{.ID}}">Last day (empty for no end)</label>
+<input id="expires-{{.ID}}" name="expires" type="date" value="{{lastDay .Expires}}">
+<button class="quiet">Save</button>
+</form>
+<form method="post" action="/_gate/admin/links/{{.ID}}/state">
+<input type="hidden" name="enabled" value="{{if .Enabled}}no{{else}}yes{{end}}">
+<button class="quiet">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
+</form>
+</section>
+{{- end}}
+<section aria-labelledby="add">
+<h2 id="add">Protect a link</h2>
+<form method="post" action="/_gate/admin/links" id="add-form">
+<label for="url">Ente share link</label>
+<input id="url" name="url" required autocomplete="off" spellcheck="false" aria-describedby="url-note">
+<p id="url-note" class="note">The part after # is the album key. It is removed in your browser and never stored.</p>
+<label for="label">Name</label>
+<input id="label" name="label" placeholder="Goa trip">
+<label for="allow">Who can open it</label>
+<textarea id="allow" name="allow" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="allow-note"></textarea>
+<p id="allow-note" class="note">Email addresses, or *@example.com for everyone at a domain.</p>
+<label for="expires">Last day (empty for no end)</label>
+<input id="expires" name="expires" type="date">
+<button>Protect link</button>
+</form>
+</section>
+{{- end}}
+</main>
+</html>

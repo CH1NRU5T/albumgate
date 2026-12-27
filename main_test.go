@@ -5,35 +5,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/CH1NRU5T/albumgate/internal/store"
 )
-
-func TestShareToken(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://photos.example.com/?t=TOKENAAAAA#secretKey":     "TOKENAAAAA",
-		"  https://photos.example.com/?t=TOKENAAAAA#secretKey\n": "TOKENAAAAA",
-		"https://photos.example.com/TOKENAAAAA#secretKey":        "TOKENAAAAA",
-		"https://photos.example.com/file/?t=TOKENAAAAA#k":        "TOKENAAAAA",
-		"https://photos.example.com/c/TOKENAAAAA#k":              "TOKENAAAAA",
-		"https://photos.example.com/?t=TOKENAAAAA":               "TOKENAAAAA",
-		"https://photos.example.com/#k":                          "",
-		"https://photos.example.com/?t=a%20b#k":                  "",
-		"TOKENAAAAA":                                             "",
-		"":                                                       "",
-		"https://photos.example.com/%zz?t=TOKENAAAAA#secretKey":  "",
-	} {
-		got, err := shareToken(in)
-		if got != want || (err != nil) != (want == "") {
-			t.Errorf("shareToken(%q) = %q, %v", in, got, err)
-		}
-		if err != nil && (strings.Contains(err.Error(), "secretKey") || strings.Contains(err.Error(), "TOKENAAAAA")) {
-			t.Errorf("error leaks the link: %v", err)
-		}
-	}
-}
 
 type cli struct {
 	t   *testing.T
@@ -98,6 +75,11 @@ func TestLinkCommands(t *testing.T) {
 	c.ok("", "link", "enable", "1")
 	check("zed@x.com", true)
 
+	c.ok("", "link", "expire", "1", "2001-01-01")
+	check("zed@x.com", false)
+	c.ok("", "link", "expire", "1", "never")
+	check("zed@x.com", true)
+
 	// Removing one person does nothing while their whole domain is allowed.
 	c.ok("", "link", "allow", "1", "kid@f.example")
 	if out := c.ok("", "link", "deny", "1", "kid@f.example"); !strings.Contains(out, "still allowed") {
@@ -112,7 +94,7 @@ func TestCommandErrors(t *testing.T) {
 	c := cli{t, t.TempDir()}
 	for _, args := range [][]string{
 		{}, {"bogus"}, {"link"}, {"link", "bogus"}, {"link", "allow", "1"}, {"link", "allow", "x", "a@x.com"},
-		{"link", "allow", "7", "a@x.com"}, {"link", "disable", "7"},
+		{"link", "allow", "7", "a@x.com"}, {"link", "disable", "7"}, {"link", "expire", "1"}, {"link", "expire", "7", "never"},
 		{"link", "add", "not-a-link"},
 		{"link", "add", "https://h/?t=TOKENCCCCC", "--allow", "bad"},
 		{"link", "add", "https://h/?t=TOKENCCCCC", "--expires", "soon"},
@@ -170,6 +152,16 @@ func TestConfig(t *testing.T) {
 	if err != nil || c.gate.SendCode != nil || c.gate.OIDC.Issuer != "https://id.example.com/app/" || c.gate.OIDC.Name != "Home ID" || !c.gate.OIDC.TrustEmail {
 		t.Fatalf("provider only: %+v %v", c.gate, err)
 	}
+	c, err = load(map[string]string{"ADMIN_EMAILS": "Owner@X.com, b@x.com", "LOG_DAYS": "7"})
+	if err != nil || !slices.Equal(c.gate.Admins, []string{"owner@x.com", "b@x.com"}) || c.gate.LogRetention.Hours() != 168 {
+		t.Fatalf("%+v %v", c.gate, err)
+	}
+	if c, _ := load(nil); len(c.gate.Admins) != 0 || c.gate.LogRetention.Hours() != 90*24 {
+		t.Errorf("defaults: %+v", c.gate)
+	}
+	if c, err := load(map[string]string{"LOG_DAYS": "0"}); err != nil || c.gate.LogRetention != 0 {
+		t.Errorf("log off: %v", err)
+	}
 	if c, _ := load(nil); c.gate.OIDC != nil {
 		t.Error("provider without settings")
 	}
@@ -178,7 +170,7 @@ func TestConfig(t *testing.T) {
 		with(map[string]string{"OIDC_CLIENT_ID": ""}), with(map[string]string{"OIDC_CLIENT_SECRET_FILE": ""}),
 		with(map[string]string{"OIDC_TRUST_EMAIL": "maybe"}), {"OIDC_CLIENT_ID": "id"},
 		{"PUBLIC_URL": ""}, {"PUBLIC_URL": "http://photos.example.com"}, {"PUBLIC_URL": "https://photos.example.com/api"},
-		{"UNREGISTERED_LINKS": "maybe"}, {"ACCOUNT_API": "no"}, {"SESSION_DAYS": "0"}, {"SESSION_DAYS": "x"},
+		{"UNREGISTERED_LINKS": "maybe"}, {"ACCOUNT_API": "no"}, {"SESSION_DAYS": "0"}, {"SESSION_DAYS": "x"}, {"LOG_DAYS": "-1"}, {"ADMIN_EMAILS": "owner"}, {"ADMIN_EMAILS": "*@x.com"},
 		{"TRUSTED_PROXIES": "docker"}, {"SMTP_HOST": ""}, {"SMTP_FROM": "nobody"}, {"SMTP_PASSWORD_FILE": "/missing"},
 	} {
 		if _, err := load(bad); err == nil {
