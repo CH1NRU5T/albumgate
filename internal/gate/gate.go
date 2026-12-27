@@ -32,6 +32,8 @@ type Gate struct {
 	store      *store.Store
 	origin     string
 	cookieName string
+	codes      *codes
+	ownPages   http.Handler
 	web        http.Handler
 	museum     http.Handler
 }
@@ -41,17 +43,30 @@ func New(cfg Config, s *store.Store) *Gate {
 	if cfg.PublicURL.Scheme == "https" {
 		g.cookieName = "__Host-albumgate"
 	}
+	g.codes = newCodes(time.Now)
+	g.ownPages = g.own()
 	g.web = g.proxy(cfg.WebURL, "")
 	g.museum = g.proxy(cfg.MuseumURL, "/api")
 	return g
 }
 
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+	switch path := r.URL.Path; {
+	case path == "/api" || strings.HasPrefix(path, "/api/"):
 		g.serveAPI(w, r)
-		return
+	case strings.HasPrefix(path, "/_gate/"):
+		g.ownPages.ServeHTTP(w, r)
+	case path == "/healthz":
+		if _, err := g.store.Registered(""); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	case r.Method == http.MethodGet && isAlbumPage(r.URL):
+		g.serveAlbumPage(w, r)
+	default:
+		g.web.ServeHTTP(w, r)
 	}
-	g.web.ServeHTTP(w, r)
 }
 
 func (g *Gate) serveAPI(w http.ResponseWriter, r *http.Request) {

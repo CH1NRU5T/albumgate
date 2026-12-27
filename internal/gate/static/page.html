@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{if .Refused}}Private album{{else if .Email}}Signed in{{else}}Sign in{{end}}</title>
+<link rel="stylesheet" href="/_gate/gate.css">
+<script src="/_gate/gate.js" defer></script>
+<main>
+{{- if .Refused}}
+<h1>Private album</h1>
+<p>This album is private. Ask the owner to add you.</p>
+{{- else if .Email}}
+<h1>Signed in</h1>
+<p>Open an album link to view it.</p>
+{{- else}}
+<h1>Sign in to continue</h1>
+<noscript><p>Turn on JavaScript to sign in and view albums.</p></noscript>
+<form id="email-form">
+<label for="email">Email address</label>
+<input id="email" type="email" autocomplete="email" required autofocus>
+<button>Email me a code</button>
+</form>
+<form id="code-form" hidden>
+<p>If <strong id="sent-to"></strong> has access, a 6-digit code is on its way. It works for 10 minutes.</p>
+<label for="code">Code</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*[0-9]{6}\s*" title="6 digits" required>
+<button>Sign in</button>
+<button type="button" id="restart" class="link">Use a different email</button>
+</form>
+<p id="message" role="alert"></p>
+{{- end}}
+{{- if .Email}}
+<p class="who">You are signed in as {{.Email}}.</p>
+<button type="button" id="signout">Sign out</button>
+<p id="message" role="alert"></p>
+{{- end}}
+</main>
+</html>
