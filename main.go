@@ -27,6 +27,7 @@ import (
 const usage = `usage:
   albumgate serve
   albumgate healthcheck
+  albumgate selftest [--probe HOST|URL]...
   albumgate link add [URL] [--label NAME] [--allow EMAIL|*@DOMAIN]... [--expires YYYY-MM-DD]
   albumgate link list
   albumgate link allow ID EMAIL|*@DOMAIN...
@@ -52,6 +53,8 @@ func run(args []string, in io.Reader, out io.Writer, getenv func(string) string)
 		return serve(getenv)
 	case "healthcheck":
 		return healthcheck(getenv)
+	case "selftest":
+		return selftest(args[1:], out, getenv)
 	case "link":
 		s, err := store.Open(dataDir(getenv))
 		if err != nil {
@@ -113,6 +116,21 @@ func healthcheck(getenv func(string) string) error {
 		return errors.New(res.Status)
 	}
 	return nil
+}
+
+func selftest(args []string, out io.Writer, getenv func(string) string) error {
+	var probes []string
+	fs := flag.NewFlagSet("selftest", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Func("probe", "", func(v string) error { probes = append(probes, v); return nil })
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return errors.New(usage)
+	}
+	c, err := loadConfig(getenv)
+	if err != nil {
+		return err
+	}
+	return selftester{c.gate, commonPorts, publicLookup}.run(context.Background(), probes, out)
 }
 
 func link(s *store.Store, args []string, in io.Reader, out io.Writer) error {

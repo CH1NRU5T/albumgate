@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const http = require("node:http");
 
@@ -288,6 +288,21 @@ test("no request trick reaches the album without approval", async () => {
   // Approved, but asked from another site.
   expect((await raw("GET", "/api/public-collection/info", { ...good, Origin: "https://evil.example" })).status).toBe(403);
   expect((await raw("GET", "/api/public-collection/info", { ...good, Origin: "http://localhost:3200" })).status).toBe(403);
+});
+
+test("the selftest passes here and finds a museum left open", async () => {
+  const museum = `http://${process.env.MUSEUM_IP}:8080`;
+  const env = {
+    ALBUMGATE_PUBLIC_URL: GATE, ALBUMGATE_MUSEUM_URL: museum, ALBUMGATE_WEB_URL: PHOTOS,
+    ALBUMGATE_SMTP_HOST: "unused", ALBUMGATE_SMTP_FROM: "a@example.org",
+  };
+  const selftest = (...args) => spawnSync(".bin/albumgate", ["selftest", ...args], { env, encoding: "utf8" });
+  const good = selftest();
+  expect(good.stdout).toContain("no way around albumgate found");
+  expect(good.status).toBe(0);
+  const bad = selftest("--probe", museum);
+  expect(bad.stdout).toContain(`bypass: museum answers at ${museum}`);
+  expect(bad.status).toBe(1);
 });
 
 test("removing an email cuts access on the next request", async () => {

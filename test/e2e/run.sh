@@ -11,7 +11,8 @@ export E2E_PASSWORD="$(cat .bin/pw)"
 docker compose build -q albumgate
 docker compose up -d --quiet-pull
 docker compose cp albumgate:/albumgate .bin/albumgate
-docker run --rm --init --network host --ipc host -v "$PWD:/src:ro" -v "$PWD/test-results:/results" \
+MUSEUM_IP="$(docker compose exec -T museum hostname -i | cut -d ' ' -f 1)"
+docker run --rm --init -e MUSEUM_IP="$MUSEUM_IP" --network host --ipc host -v "$PWD:/src:ro" -v "$PWD/test-results:/results" \
   -v albumgate-e2e_gate:/data mcr.microsoft.com/playwright:v1.61.0-noble sh -c '
     mkdir /e2e && cd /e2e && cp -r /src/package*.json /src/*.js /src/.bin . && chmod +x .bin/albumgate
     npm ci --no-audit --no-fund --loglevel=error --no-update-notifier
