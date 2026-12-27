@@ -3,22 +3,36 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{if .Refused}}Private album{{else if .Email}}Signed in{{else}}Sign in{{end}}</title>
+<title>{{if .Refused}}Private album{{else if .Problem}}Sign-in failed{{else if .Email}}Signed in{{else}}Sign in{{end}}</title>
 <link rel="stylesheet" href="/_gate/gate.css">
 <script src="/_gate/gate.js" defer></script>
 <main>
 {{- if .Refused}}
 <h1>Private album</h1>
 <p>This album is private. Ask the owner to add you.</p>
+{{- else if .Problem}}
+<h1>Sign-in failed</h1>
+<p>{{.Problem}}</p>
+<p><a class="button" href="/_gate/return">Try again</a></p>
+{{- else if .Return}}
+<p id="return">Opening your album…</p>
+<noscript><p>Turn on JavaScript to view albums.</p></noscript>
 {{- else if .Email}}
 <h1>Signed in</h1>
 <p>Open an album link to view it.</p>
 {{- else}}
 <h1>Sign in to continue</h1>
 <noscript><p>Turn on JavaScript to sign in and view albums.</p></noscript>
+{{- if .Provider}}
+<button type="button" id="provider">Continue with {{.Provider}}</button>
+{{- end}}
+{{- if and .Provider .Mail}}
+<p class="or">or</p>
+{{- end}}
+{{- if .Mail}}
 <form id="email-form">
 <label for="email">Email address</label>
-<input id="email" type="email" autocomplete="email" required autofocus>
+<input id="email" type="email" autocomplete="email" required{{if not .Provider}} autofocus{{end}}>
 <button>Email me a code</button>
 </form>
 <form id="code-form" hidden>
@@ -28,6 +42,7 @@
 <button>Sign in</button>
 <button type="button" id="restart" class="link">Use a different email</button>
 </form>
+{{- end}}
 <p id="message" role="alert"></p>
 {{- end}}
 {{- if .Email}}

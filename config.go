@@ -54,6 +54,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return v == other
 	}
 
+	secret := func(name string) string {
+		file := get(name+"_FILE", "")
+		if file == "" {
+			return get(name, "")
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			fail(name+"_FILE", "could not be read")
+		}
+		return strings.TrimSpace(string(b))
+	}
+
 	public := origin("PUBLIC_URL", "")
 	if public.Scheme == "http" && public.Hostname() != "localhost" {
 		fail("PUBLIC_URL", "must use https")
@@ -69,7 +81,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		},
 		mail: mailer.Mailer{
 			Host: get("SMTP_HOST", ""), Port: get("SMTP_PORT", "587"),
-			User: get("SMTP_USER", ""), Password: get("SMTP_PASSWORD", ""),
+			User: get("SMTP_USER", ""), Password: secret("SMTP_PASSWORD"),
 			From: get("SMTP_FROM", ""), Site: public.Host,
 		},
 	}
@@ -92,19 +104,42 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 		c.gate.TrustedProxies = append(c.gate.TrustedProxies, p)
 	}
-	if c.mail.Host == "" {
-		fail("SMTP_HOST", "is required")
-	}
-	if _, err := mail.ParseAddress(c.mail.From); err != nil {
-		fail("SMTP_FROM", "must be an email address")
-	}
-	if file := get("SMTP_PASSWORD_FILE", ""); file != "" {
-		b, err := os.ReadFile(file)
-		if err != nil {
-			fail("SMTP_PASSWORD_FILE", "could not be read")
+	if c.mail.Host != "" {
+		if _, err := mail.ParseAddress(c.mail.From); err != nil {
+			fail("SMTP_FROM", "must be an email address")
 		}
-		c.mail.Password = strings.TrimSpace(string(b))
+		c.gate.SendCode = c.mail.SendCode
 	}
-	c.gate.SendCode = c.mail.SendCode
+	if get("OIDC_ISSUER", "")+get("OIDC_CLIENT_ID", "") != "" {
+		c.gate.OIDC = loadOIDC(get, secret, choice, fail)
+	}
+	if c.gate.SendCode == nil && c.gate.OIDC == nil {
+		fail("SMTP_HOST", "or ALBUMGATE_OIDC_ISSUER is required, so that visitors can sign in")
+	}
 	return c, errors.Join(errs...)
+}
+
+func loadOIDC(get func(string, string) string, secret func(string) string, choice func(string, string, string) bool, fail func(string, string)) *gate.OIDC {
+	o := &gate.OIDC{
+		// Kept exactly as given: the provider's tokens must carry the same text.
+		Issuer: get("OIDC_ISSUER", ""), ClientID: get("OIDC_CLIENT_ID", ""), ClientSecret: secret("OIDC_CLIENT_SECRET"),
+		TrustEmail: choice("OIDC_TRUST_EMAIL", "no", "yes"),
+	}
+	u, err := url.Parse(o.Issuer)
+	if err != nil || u.Host == "" || u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "localhost") {
+		fail("OIDC_ISSUER", "must be an https address, such as https://accounts.google.com")
+		return nil
+	}
+	if o.ClientID == "" {
+		fail("OIDC_CLIENT_ID", "is required")
+	}
+	if o.ClientSecret == "" {
+		fail("OIDC_CLIENT_SECRET", "is required")
+	}
+	name := u.Hostname()
+	if name == "accounts.google.com" {
+		name = "Google"
+	}
+	o.Name = get("OIDC_NAME", name)
+	return o
 }

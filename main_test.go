@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,7 +156,27 @@ func TestConfig(t *testing.T) {
 	if _, err := load(map[string]string{"PUBLIC_URL": "http://localhost:28000"}); err != nil {
 		t.Errorf("http on localhost: %v", err)
 	}
+	oidc := map[string]string{"OIDC_ISSUER": "https://accounts.google.com", "OIDC_CLIENT_ID": "id", "OIDC_CLIENT_SECRET_FILE": secret}
+	with := func(change map[string]string) map[string]string {
+		all := maps.Clone(oidc)
+		maps.Copy(all, change)
+		return all
+	}
+	c, err = load(oidc)
+	if err != nil || c.gate.OIDC.Name != "Google" || c.gate.OIDC.ClientSecret != "hunter2" || c.gate.OIDC.TrustEmail || c.gate.SendCode == nil {
+		t.Fatalf("%+v %v", c.gate.OIDC, err)
+	}
+	c, err = load(with(map[string]string{"SMTP_HOST": "", "SMTP_FROM": "", "OIDC_ISSUER": "https://id.example.com/app/", "OIDC_NAME": "Home ID", "OIDC_TRUST_EMAIL": "yes"}))
+	if err != nil || c.gate.SendCode != nil || c.gate.OIDC.Issuer != "https://id.example.com/app/" || c.gate.OIDC.Name != "Home ID" || !c.gate.OIDC.TrustEmail {
+		t.Fatalf("provider only: %+v %v", c.gate, err)
+	}
+	if c, _ := load(nil); c.gate.OIDC != nil {
+		t.Error("provider without settings")
+	}
 	for _, bad := range []map[string]string{
+		with(map[string]string{"OIDC_ISSUER": "http://id.example.com"}), with(map[string]string{"OIDC_ISSUER": "accounts.google.com"}),
+		with(map[string]string{"OIDC_CLIENT_ID": ""}), with(map[string]string{"OIDC_CLIENT_SECRET_FILE": ""}),
+		with(map[string]string{"OIDC_TRUST_EMAIL": "maybe"}), {"OIDC_CLIENT_ID": "id"},
 		{"PUBLIC_URL": ""}, {"PUBLIC_URL": "http://photos.example.com"}, {"PUBLIC_URL": "https://photos.example.com/api"},
 		{"UNREGISTERED_LINKS": "maybe"}, {"ACCOUNT_API": "no"}, {"SESSION_DAYS": "0"}, {"SESSION_DAYS": "x"},
 		{"TRUSTED_PROXIES": "docker"}, {"SMTP_HOST": ""}, {"SMTP_FROM": "nobody"}, {"SMTP_PASSWORD_FILE": "/missing"},

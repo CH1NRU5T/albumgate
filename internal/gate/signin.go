@@ -19,8 +19,12 @@ var static embed.FS
 var page = template.Must(template.ParseFS(static, "static/page.html"))
 
 type pageData struct {
-	Email   string // signed-in visitor
-	Refused bool
+	Email    string // signed-in visitor
+	Refused  bool
+	Problem  string // why signing in failed
+	Return   bool   // send the browser back to the album it came from
+	Mail     bool   // offer an emailed code
+	Provider string // offer this identity provider
 }
 
 // albumPath matches the "/TOKEN" form of a link, but not files like robots.txt.
@@ -53,13 +57,17 @@ func (g *Gate) serveAlbumPage(w http.ResponseWriter, r *http.Request) {
 	case ok:
 		g.web.ServeHTTP(w, r)
 	case email == "":
-		render(w, http.StatusUnauthorized, pageData{})
+		g.render(w, http.StatusUnauthorized, pageData{})
 	default:
-		render(w, http.StatusForbidden, pageData{Email: email, Refused: true})
+		g.render(w, http.StatusForbidden, pageData{Email: email, Refused: true})
 	}
 }
 
-func render(w http.ResponseWriter, status int, data pageData) {
+func (g *Gate) render(w http.ResponseWriter, status int, data pageData) {
+	data.Mail = g.cfg.SendCode != nil
+	if g.oidc != nil {
+		data.Provider = g.oidc.Name
+	}
 	ownHeaders(w.Header())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -84,15 +92,24 @@ func (g *Gate) own() http.Handler {
 			http.Error(w, "Something went wrong. Try again later.", http.StatusServiceUnavailable)
 			return
 		}
-		render(w, http.StatusOK, pageData{Email: email})
+		g.render(w, http.StatusOK, pageData{Email: email})
 	})
 	for _, name := range []string{"gate.js", "gate.css"} {
 		mux.HandleFunc("GET /_gate/"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, static, "static/"+name)
 		})
 	}
-	mux.HandleFunc("POST /_gate/code", g.requestCode)
-	mux.HandleFunc("POST /_gate/verify", g.verifyCode)
+	if g.cfg.SendCode != nil {
+		mux.HandleFunc("POST /_gate/code", g.requestCode)
+		mux.HandleFunc("POST /_gate/verify", g.verifyCode)
+	}
+	if g.oidc != nil {
+		mux.HandleFunc("GET /_gate/oidc/start", g.oidcStart)
+		mux.HandleFunc("GET /_gate/oidc/callback", g.oidcCallback)
+	}
+	mux.HandleFunc("GET /_gate/return", func(w http.ResponseWriter, r *http.Request) {
+		g.render(w, http.StatusOK, pageData{Return: true})
+	})
 	mux.HandleFunc("POST /_gate/signout", g.signOut)
 
 	csrf := http.NewCrossOriginProtection()
@@ -156,14 +173,21 @@ func (g *Gate) verifyCode(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusUnauthorized)
 		return
 	}
+	if g.startSession(w, email) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// startSession signs the visitor in, or answers with an error.
+func (g *Gate) startSession(w http.ResponseWriter, email string) bool {
 	id, err := g.store.CreateSession(email, g.cfg.SessionTTL)
 	if err != nil {
 		log.Printf("sign-in failed: %v", err)
 		apiError(w, http.StatusServiceUnavailable)
-		return
+		return false
 	}
-	g.setCookie(w, id, int(g.cfg.SessionTTL.Seconds()))
-	w.WriteHeader(http.StatusNoContent)
+	g.setCookie(w, g.cookieName, id, int(g.cfg.SessionTTL.Seconds()))
+	return true
 }
 
 func (g *Gate) signOut(w http.ResponseWriter, r *http.Request) {
@@ -174,13 +198,13 @@ func (g *Gate) signOut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g.setCookie(w, "", -1)
+	g.setCookie(w, g.cookieName, "", -1)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (g *Gate) setCookie(w http.ResponseWriter, value string, maxAge int) {
+func (g *Gate) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: g.cookieName, Value: value, Path: "/", MaxAge: maxAge,
+		Name: name, Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: g.cfg.PublicURL.Scheme == "https",
 	})
 }

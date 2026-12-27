@@ -1,5 +1,5 @@
-// The page is shown at the album's own address, and reload() keeps the #key in
-// the address bar without ever sending it.
+// The page is shown at the album's own address. reload() keeps the #key in the
+// address bar without ever sending it.
 const $ = (id) => document.getElementById(id);
 
 const post = (action, body) =>
@@ -54,3 +54,16 @@ $("restart")?.addEventListener("click", () => {
 });
 
 $("signout")?.addEventListener("click", (e) => run(e.target, () => post("signout"), () => location.reload()));
+
+// Signing in with a provider leaves this site, so the album's address, with its
+// #key, waits in this tab's storage. The server never sees it.
+$("provider")?.addEventListener("click", () => {
+  sessionStorage.setItem("albumgate-return", location.href);
+  location.assign("/_gate/oidc/start");
+});
+
+if ($("return")) {
+  const back = sessionStorage.getItem("albumgate-return");
+  sessionStorage.removeItem("albumgate-return");
+  location.replace(back?.startsWith(location.origin + "/") ? back : "/_gate/");
+}

@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,8 +24,9 @@ type Config struct {
 	AllowUnregistered bool // let links albumgate does not know through
 	DenyAccountAPI    bool // serve only public link routes under /api
 	SessionTTL        time.Duration
-	TrustedProxies    []netip.Prefix // may set X-Forwarded-For
-	SendCode          func(email, code string) error
+	TrustedProxies    []netip.Prefix                 // may set X-Forwarded-For
+	SendCode          func(email, code string) error // nil: no emailed codes
+	OIDC              *OIDC                          // nil: no identity provider
 }
 
 type Gate struct {
@@ -32,6 +34,8 @@ type Gate struct {
 	store      *store.Store
 	origin     string
 	cookieName string
+	flowCookie string // an OIDC sign-in in progress
+	oidc       *oidcLogin
 	codes      *codes
 	ownPages   http.Handler
 	web        http.Handler
@@ -42,6 +46,10 @@ func New(cfg Config, s *store.Store) *Gate {
 	g := &Gate{cfg: cfg, store: s, origin: cfg.PublicURL.Scheme + "://" + cfg.PublicURL.Host, cookieName: "albumgate"}
 	if cfg.PublicURL.Scheme == "https" {
 		g.cookieName = "__Host-albumgate"
+	}
+	g.flowCookie = g.cookieName + "-oidc"
+	if cfg.OIDC != nil {
+		g.oidc = newOIDCLogin(*cfg.OIDC, g.origin)
 	}
 	g.codes = newCodes(time.Now)
 	g.ownPages = g.own()
@@ -175,7 +183,7 @@ func (g *Gate) proxy(target *url.URL, prefix string) http.Handler {
 					h.Set(tokenHeader, token)
 				}
 			}
-			dropCookie(h, g.cookieName)
+			dropCookies(h, g.cookieName, g.flowCookie)
 		},
 		ModifyResponse: func(res *http.Response) error {
 			// Ente's page must not reopen from the browser cache once access ends.
@@ -193,12 +201,12 @@ func (g *Gate) proxy(target *url.URL, prefix string) http.Handler {
 	}
 }
 
-func dropCookie(h http.Header, name string) {
+func dropCookies(h http.Header, names ...string) {
 	var keep []string
 	for _, line := range h.Values("Cookie") {
 		for part := range strings.SplitSeq(line, ";") {
 			part = strings.TrimSpace(part)
-			if n, _, _ := strings.Cut(part, "="); part != "" && strings.TrimSpace(n) != name {
+			if n, _, _ := strings.Cut(part, "="); part != "" && !slices.Contains(names, strings.TrimSpace(n)) {
 				keep = append(keep, part)
 			}
 		}
